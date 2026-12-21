@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edge-perception-lab"
+version = "0.2.0"
+description = "Paced mono8 replay benchmark with configurable queue policies, fast stdlib centroid detection, and latency attribution."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[project.scripts]
+edge-perception-replay = "replay:main"
+
+[tool.setuptools]
+py-modules = ["replay"]
