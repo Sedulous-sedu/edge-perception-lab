@@ -50,6 +50,19 @@ python3 -m unittest -v
 
 ---
 
+## Camera and IMU Timestamp Replay
+
+Use the standalone alignment benchmark to see how a shorter wait window changes which synthetic camera samples can be paired with IMU samples.
+
+```sh
+python3 timestamp_alignment.py
+python3 timestamp_alignment.py --wait-ms 5
+```
+
+The default run pairs 4 of 6 camera samples with 1 ms p95 absolute skew. A 5 ms wait pairs 3 of 6. See the [alignment policy and reproducible JSON report](docs/timestamp-alignment.md).
+
+---
+
 ## Architecture
 
 ```mermaid

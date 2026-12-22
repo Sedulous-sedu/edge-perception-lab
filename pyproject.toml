@@ -12,6 +12,7 @@ license = { text = "MIT" }
 
 [project.scripts]
 edge-perception-replay = "replay:main"
+edge-perception-align = "timestamp_alignment:main"
 
 [tool.setuptools]
-py-modules = ["replay"]
+py-modules = ["replay", "timestamp_alignment"]
