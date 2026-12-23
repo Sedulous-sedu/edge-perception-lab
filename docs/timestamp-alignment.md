@@ -55,3 +55,24 @@ In the default scenario the camera at 40 ms has no nearby IMU delivery, and the 
 ```
 
 This models the acquisition stamps and delivery delays a ROS 2 image and IMU subscriber would have to handle. It runs entirely in the Python standard library. ROS 2 transport, timestamp conversion, and physical sensors have not been exercised.
+
+## Recorded timestamps from UZH RPG DAVIS
+
+Download a DAVIS text ZIP such as `shapes_rotation` from the [official UZH RPG dataset page](https://rpg.ifi.uzh.ch/davis_data.html) or its [UZH Department of Informatics listing](https://www.ifi.uzh.ch/en/rpg/software_datasets/davis_datasets.html). Extract `images.txt` and `imu.txt` into one local directory. UZH documents two columns for image references and seven for IMU measurements. The importer uses timestamps in decimal seconds and requires nondecreasing order within each file. Blank lines and `#` comments are allowed. Referenced images are never opened.
+
+```sh
+python3 -m pip install -e .
+edge-perception-align --davis-dir /path/to/timestamp-files --start-ms 0 --duration-ms 5000
+for tolerance in 1 2 5; do
+    edge-perception-align --davis-dir /path/to/timestamp-files \
+        --start-ms 0 --duration-ms 5000 --tolerance-ms "$tolerance"
+done
+```
+
+The slice starts at `--start-ms` (default 0) and excludes the endpoint at start plus `--duration-ms` (default 10000). Both streams share one origin, the earliest initial timestamp, and are cropped before any configured IMU offset is applied. Timestamps are converted to integer nanoseconds without rounding. Sub-nanosecond values are rejected. Both files must contain timestamp rows. A slice with samples from only one stream is valid. A slice with no samples exits with an error. Samples outside the slice cannot participate in matches near its edges.
+
+The text format contains capture stamps. The importer **simulates arrival at the original capture stamp** and adds zero simulated jitter. The default assumed IMU offset is zero. Supplying `--imu-offset-ms` adjusts IMU stamps for matching without changing simulated arrival times. This measures alignment under the stated model. It provides no measurement of host delivery latency, ROS 2 transport, or clock offset.
+
+Compare `camera_samples`, `imu_samples`, `matched_pairs`, `camera_match_rate` (matched pairs divided by camera samples), and `absolute_skew_ns.p95`. The rate is `null` for a slice with zero camera samples, and skew is `null` when no pair matches.
+
+The importer was tested with fictional rows conforming to the documented format. The official archive download returned HTTP 503 during verification, so no recorded-data results are included. Obtain data from UZH under its published terms. The repository includes no dataset rows or files.

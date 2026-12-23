@@ -1,9 +1,14 @@
-"""Replay fictional camera and IMU stamps through bounded approximate matching."""
+"""Replay synthetic or recorded camera and IMU stamps through bounded approximate matching."""
 
 import argparse
 from collections import deque
 from dataclasses import dataclass
+from heapq import merge
+from itertools import chain
 import json
+import math
+from pathlib import Path
+import re
 
 NS_PER_MS = 1_000_000
 FIXTURE_IMU_OFFSET_MS = 8
@@ -39,6 +44,61 @@ def fixture_events(cycles):
             ))
         # Stable sorting preserves fixture order for simultaneous arrivals.
         yield from sorted(events, key=lambda event: event.arrival_ns)
+
+
+def _timestamp_ns(token):
+    """Convert decimal seconds exactly, independent of float or Decimal context."""
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", token):
+        raise ValueError("expected a nonnegative decimal timestamp in seconds")
+    seconds, _, fraction = token.partition(".")
+    fraction = fraction.rstrip("0")
+    if len(fraction) > 9:
+        raise ValueError("timestamp has sub-nanosecond precision")
+    return int(seconds) * 1_000_000_000 + int(fraction.ljust(9, "0"))
+
+
+def _timestamp_rows(file, stream, columns):
+    previous = None
+    for number, line in enumerate(file, 1):
+        fields = line.partition("#")[0].split()
+        if not fields:
+            continue
+        try:
+            if len(fields) != columns:
+                raise ValueError(f"expected {columns} whitespace-separated columns")
+            stamp = _timestamp_ns(fields[0])
+            if previous is not None and stamp < previous:
+                raise ValueError("timestamps must be nondecreasing")
+            if stream == "imu" and not all(math.isfinite(float(value)) for value in fields[1:]):
+                raise ValueError("expected six finite IMU values")
+        except ValueError as error:
+            raise ValueError(f"{Path(file.name).name}:{number}: {error}") from error
+        previous = stamp
+        yield stamp, stream
+
+
+def davis_events(directory, *, start_ns, duration_ns):
+    """Load a half-open acquisition slice and simulate zero-delay arrivals."""
+    images = directory / "images.txt"
+    imu = directory / "imu.txt"
+    with images.open(encoding="utf-8-sig") as images_file, imu.open(encoding="utf-8-sig") as imu_file:
+        camera_rows = _timestamp_rows(images_file, "camera", 2)
+        imu_rows = _timestamp_rows(imu_file, "imu", 7)
+        first_camera = next(camera_rows, None)
+        first_imu = next(imu_rows, None)
+        if first_camera is None or first_imu is None:
+            empty = images if first_camera is None else imu
+            raise ValueError(f"{empty.name}: no timestamp rows")
+
+        origin = min(first_camera[0], first_imu[0])
+        stop_ns = start_ns + duration_ns
+        rows = merge(chain((first_camera,), camera_rows), chain((first_imu,), imu_rows))
+        for stamp, stream in rows:
+            relative = stamp - origin
+            if relative >= stop_ns:
+                break
+            if relative >= start_ns:
+                yield Event(stream, relative, relative)
 
 
 def align(events, *, imu_offset_ns, tolerance_ns, wait_ns, capacity):
@@ -112,10 +172,16 @@ def align(events, *, imu_offset_ns, tolerance_ns, wait_ns, capacity):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cycles", type=int, default=1,
-                        help="repeat the scenario (6 camera samples per cycle)")
-    parser.add_argument("--imu-offset-ms", type=int, default=FIXTURE_IMU_OFFSET_MS,
-                        help="signed offset to subtract from IMU stamps")
+    parser.add_argument("--cycles", type=int,
+                        help="repeat the synthetic scenario (default: 1)")
+    parser.add_argument("--davis-dir", type=Path,
+                        help="directory containing DAVIS images.txt and imu.txt")
+    parser.add_argument("--start-ms", type=int,
+                        help="DAVIS slice start from the first timestamp (default: 0)")
+    parser.add_argument("--duration-ms", type=int,
+                        help="DAVIS slice length (default: 10000)")
+    parser.add_argument("--imu-offset-ms", type=int,
+                        help="offset to subtract from IMU stamps (synthetic: 8, DAVIS: 0)")
     parser.add_argument("--tolerance-ms", type=int, default=3,
                         help="maximum absolute corrected stamp difference")
     parser.add_argument("--wait-ms", type=int, default=12,
@@ -123,19 +189,57 @@ def main():
     parser.add_argument("--capacity", type=int, default=16,
                         help="maximum pending events per stream")
     args = parser.parse_args()
-    if not 1 <= args.cycles <= 10000:
-        parser.error("cycles must be between 1 and 10000")
     if min(args.tolerance_ms, args.wait_ms) < 0 or args.capacity < 1:
         parser.error("tolerance and wait must be nonnegative, capacity must be positive")
 
-    results = align(
-        fixture_events(args.cycles),
-        imu_offset_ns=args.imu_offset_ms * NS_PER_MS,
-        tolerance_ns=args.tolerance_ms * NS_PER_MS,
-        wait_ns=args.wait_ms * NS_PER_MS,
-        capacity=args.capacity,
+    if args.davis_dir is None:
+        if args.start_ms is not None or args.duration_ms is not None:
+            parser.error("--start-ms and --duration-ms require --davis-dir")
+        cycles = 1 if args.cycles is None else args.cycles
+        if not 1 <= cycles <= 10000:
+            parser.error("cycles must be between 1 and 10000")
+        events = fixture_events(cycles)
+        settings = {"cycles": cycles}
+        default_offset = FIXTURE_IMU_OFFSET_MS
+    else:
+        if args.cycles is not None:
+            parser.error("--cycles is available only for synthetic replay")
+        start_ms = 0 if args.start_ms is None else args.start_ms
+        duration_ms = 10000 if args.duration_ms is None else args.duration_ms
+        if start_ms < 0 or duration_ms <= 0:
+            parser.error("start must be nonnegative and duration must be positive")
+        events = davis_events(
+            args.davis_dir, start_ns=start_ms * NS_PER_MS, duration_ns=duration_ms * NS_PER_MS,
+        )
+        settings = {
+            "source": "uzh_rpg_davis",
+            "arrival_model": "simulated_from_capture_stamps",
+            "simulated_jitter_ns": 0,
+            "start_ms": start_ms,
+            "duration_ms": duration_ms,
+        }
+        default_offset = 0
+
+    offset_ms = default_offset if args.imu_offset_ms is None else args.imu_offset_ms
+    settings.update(
+        imu_offset_ms=offset_ms, tolerance_ms=args.tolerance_ms,
+        wait_ms=args.wait_ms, capacity=args.capacity,
     )
-    print(json.dumps({"alignment_schema": 1, "settings": vars(args), **results}, indent=2))
+    try:
+        results = align(
+            events, imu_offset_ns=offset_ms * NS_PER_MS,
+            tolerance_ns=args.tolerance_ms * NS_PER_MS,
+            wait_ns=args.wait_ms * NS_PER_MS, capacity=args.capacity,
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    if args.davis_dir is not None:
+        cameras = results["camera_samples"]
+        if cameras == 0 and results["imu_samples"] == 0:
+            parser.error("DAVIS slice contains no samples")
+        results["camera_match_rate"] = results["matched_pairs"] / cameras if cameras else None
+    print(json.dumps({"alignment_schema": 1, "settings": settings, **results}, indent=2))
 
 
 if __name__ == "__main__":

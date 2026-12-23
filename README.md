@@ -59,7 +59,7 @@ python3 timestamp_alignment.py
 python3 timestamp_alignment.py --wait-ms 5
 ```
 
-The default run pairs 4 of 6 camera samples with 1 ms p95 absolute skew. A 5 ms wait pairs 3 of 6. See the [alignment policy and reproducible JSON report](docs/timestamp-alignment.md).
+The default run pairs 4 of 6 camera samples with 1 ms p95 absolute skew. A 5 ms wait pairs 3 of 6. See the [alignment policy and reproducible JSON report](docs/timestamp-alignment.md). For recorded timestamps, see [offline DAVIS import](docs/timestamp-alignment.md#recorded-timestamps-from-uzh-rpg-davis).
 
 ---
 
