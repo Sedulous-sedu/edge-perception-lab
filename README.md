@@ -1,7 +1,7 @@
 # Edge Perception Lab
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-2EA44F)
+![Dependencies](https://img.shields.io/badge/core%20dependencies-stdlib%20only-2EA44F)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Schema](https://img.shields.io/badge/report%20schema-v2-6E40C9)
 
@@ -60,6 +60,12 @@ python3 timestamp_alignment.py --wait-ms 5
 ```
 
 The default run pairs 4 of 6 camera samples with 1 ms p95 absolute skew. A 5 ms wait pairs 3 of 6. See the [alignment policy and reproducible JSON report](docs/timestamp-alignment.md). For recorded timestamps, see [offline DAVIS import](docs/timestamp-alignment.md#recorded-timestamps-from-uzh-rpg-davis).
+
+---
+
+## ONNX Runtime CPU Benchmark
+
+An optional `onnx` extra compares locally generated FP32 and static INT8 convolution models on the CPU. The [benchmark guide](docs/onnx-cpu-benchmark.md) includes the command, measured latency and output error, and graph verification.
 
 ---
 

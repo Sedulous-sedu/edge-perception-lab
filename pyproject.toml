@@ -10,9 +10,13 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 
+[project.optional-dependencies]
+onnx = ["numpy==2.2.6", "onnx==1.18.0", "onnxruntime==1.22.1"]
+
 [project.scripts]
 edge-perception-replay = "replay:main"
 edge-perception-align = "timestamp_alignment:main"
+edge-perception-onnx = "onnx_benchmark:main"
 
 [tool.setuptools]
-py-modules = ["replay", "timestamp_alignment"]
+py-modules = ["replay", "timestamp_alignment", "onnx_benchmark"]
