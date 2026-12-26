@@ -20,6 +20,10 @@ Pass the local directory with `metadata.yaml`, its recorded files, and exact top
 
 JSON reports pair counts, unmatched counts, camera match rate, and signed and absolute header skew. p95 uses nearest rank. See the [matching policy](timestamp-alignment.md#clock-domains-and-matching) for tolerance and capacity behavior.
 
+## Recorded case study
+
+See the [Málaga 2009 PARKING-0L case study](malaga-parking-0l-case-study.md) for the original source, local MCAP preparation, and a measured wait-budget comparison.
+
 ## Generate a fixture without hardware
 
 ```sh
