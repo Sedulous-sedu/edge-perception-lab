@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from rosbag_alignment import header_ns, validate_topic, window_events
+from rosbag_alignment import StreamHealth, header_ns, observe_stream_health, validate_topic, window_events
 from timestamp_alignment import Event
 
 
@@ -75,6 +75,51 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("Source the Jazzy environment", result.stderr)
 
 
+class StreamHealthTests(unittest.TestCase):
+    def test_gap_is_strict_and_measured_per_stream(self):
+        records = [
+            Event("camera", 0, 0), Event("imu", 0, 1),
+            Event("imu", 1, 5_000_001), Event("camera", 1, 10_000_000),
+            Event("imu", 2, 10_000_002), Event("camera", 2, 20_000_001),
+        ]
+        health = {"camera": StreamHealth(10), "imu": StreamHealth(5)}
+        self.assertEqual(list(observe_stream_health(records, health)), records)
+        for stream in health.values():
+            self.assertEqual(stream.report()["receive_gaps_above_threshold"], 1)
+
+    def test_receive_ties_preserve_header_adjacency_and_recovery(self):
+        records = [("camera", stamp, arrival) for stamp, arrival in
+                   [(100, 0), (100, 0), (90, 0), (95, 0), (95, 0), (110, 0)]]
+        events = window_events(records, lambda topic, stamp: (topic, stamp), 0, 1)
+        health = {"camera": StreamHealth(0)}
+        observed = list(observe_stream_health(events, health))
+        self.assertEqual([event.stamp_ns for event in observed], [100, 100, 90, 95, 95, 110])
+        self.assertEqual(health["camera"].report(), {
+            "records": 6, "receive_gap_threshold_ms": 0, "receive_gaps_above_threshold": 0,
+            "adjacent_duplicate_headers": 2, "header_regressions": 1,
+        })
+
+    def test_missing_one_record_and_unconfigured_threshold(self):
+        records = [("camera", 10, 0), ("imu", 20, 10), ("camera", 10, 20)]
+        events = window_events(records, lambda topic, stamp: (topic, stamp), 10, 10)
+        health = {"camera": StreamHealth(0), "imu": StreamHealth(None)}
+        self.assertEqual(list(observe_stream_health(events, health)), [Event("imu", 20, 10)])
+        for name, count, gaps in [("camera", 0, 0), ("imu", 1, None)]:
+            report = health[name].report()
+            self.assertEqual(report["records"], count)
+            self.assertEqual(report["receive_gaps_above_threshold"], gaps)
+            self.assertEqual(report["adjacent_duplicate_headers"], 0)
+            self.assertEqual(report["header_regressions"], 0)
+
+    def test_cli_rejects_negative_threshold_before_opening_bag(self):
+        result = subprocess.run([
+            sys.executable, "rosbag_alignment.py", "unused",
+            "--camera-topic", "/camera", "--imu-topic", "/imu", "--imu-gap-ms", "-1",
+        ], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("gap thresholds must be nonnegative", result.stderr)
+
+
 @unittest.skipUnless(
     all(importlib.util.find_spec(name) for name in ("rosbag2_py", "rclpy", "sensor_msgs")),
     "ROS 2 Jazzy Python packages are optional",
@@ -114,3 +159,52 @@ class JazzyIntegrationTests(unittest.TestCase):
                     )
                     self.assertEqual(unsupported.returncode, 1)
                     self.assertIn("std_msgs/msg/String", unsupported.stderr)
+
+    def test_installed_cli_stream_health_preserves_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bag = str(Path(directory, "health"))
+            subprocess.run([
+                sys.executable, "examples/write_rosbag_fixture.py", bag, "--health-pattern",
+            ], check=True, capture_output=True, text=True)
+            cli = shutil.which("edge-perception-rosbag")
+            command = [cli] if cli else [sys.executable, "rosbag_alignment.py"]
+            command += [
+                bag, "--camera-topic", "/fictional/image", "--imu-topic", "/fictional/imu",
+                "--duration-ms", "50",
+            ]
+
+            def run(*args):
+                result = subprocess.run(command + list(args), check=True, capture_output=True, text=True)
+                return json.loads(result.stdout)
+
+            baseline = run()
+            self.assertNotIn("stream_health", baseline)
+            self.assertEqual(baseline["alignment_schema"], 1)
+            self.assertEqual(baseline["matched_pairs"], 4)
+            actual = run("--camera-gap-ms", "10", "--imu-gap-ms", "20")
+            health = actual.pop("stream_health")
+            self.assertEqual(actual, baseline)
+            self.assertEqual(health, {
+                "camera": {
+                    "records": 5, "receive_gap_threshold_ms": 10, "receive_gaps_above_threshold": 1,
+                    "adjacent_duplicate_headers": 1, "header_regressions": 1,
+                },
+                "imu": {
+                    "records": 5, "receive_gap_threshold_ms": 20, "receive_gaps_above_threshold": 1,
+                    "adjacent_duplicate_headers": 0, "header_regressions": 1,
+                },
+            })
+            camera_only = run("--camera-gap-ms", "10")["stream_health"]
+            self.assertIsNone(camera_only["imu"]["receive_gaps_above_threshold"])
+            self.assertEqual(camera_only["imu"]["header_regressions"], 1)
+
+            single = run("--duration-ms", "10", "--camera-gap-ms", "0", "--imu-gap-ms", "0")
+            for stream in single["stream_health"].values():
+                self.assertEqual(stream["records"], 1)
+                self.assertEqual(stream["receive_gaps_above_threshold"], 0)
+            empty = subprocess.run(
+                command + ["--duration-ms", "2", "--camera-gap-ms", "10"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(empty.returncode, 1)
+            self.assertIn("no records in the selected window for /fictional/imu", empty.stderr)

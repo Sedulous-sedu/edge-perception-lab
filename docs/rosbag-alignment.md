@@ -20,6 +20,43 @@ Pass the local directory with `metadata.yaml`, its recorded files, and exact top
 
 JSON reports pair counts, unmatched counts, camera match rate, and signed and absolute header skew. p95 uses nearest rank. See the [matching policy](timestamp-alignment.md#clock-domains-and-matching) for tolerance and capacity behavior.
 
+## Optional stream-health diagnostics
+
+Add `--camera-gap-ms`, `--imu-gap-ms`, or both to the existing command. Supply nonnegative integer thresholds in milliseconds based on the streams you expect. With either flag, the JSON gains a `stream_health` object with a camera and an IMU entry. The schema and matching report stay the same without the flags. Turning on diagnostics leaves matching results unchanged.
+
+| Field | Meaning |
+| --- | --- |
+| `records` | Selected records in this stream inside the replay window, including unmatched records |
+| `receive_gap_threshold_ms` | Operator-supplied threshold, or `null` if omitted for this stream |
+| `receive_gaps_above_threshold` | Adjacent same-stream bag receive intervals **strictly greater** than the threshold, or `null` without a threshold |
+| `adjacent_duplicate_headers` | Raw header stamps equal to the previous header stamp from this stream |
+| `header_regressions` | Raw header stamps earlier than the previous header stamp from this stream |
+
+A gap exactly equal to the threshold does not count. The diagnostic compares only adjacent records inside the selected window, with no comparison across either window boundary. Equal receive stamps keep the reader's order. A header is compared with its immediate predecessor, including the first header after a regression. The configured IMU offset applies to matching only. A one-record stream has no adjacent pairs. An empty stream still produces the existing CLI error.
+
+Diagnostics make a single pass and hold one prior event plus counters per stream. These are timestamp observations. A receive gap cannot establish dropped frames. Repeated headers cannot establish frozen image content. Neither timeline establishes live latency or clock synchronization.
+
+### Reproduce the diagnostic counts
+
+```sh
+demo_dir=$(mktemp -d)
+python3 examples/write_rosbag_fixture.py "$demo_dir/stream-health" --health-pattern
+edge-perception-rosbag "$demo_dir/stream-health" \
+    --camera-topic /fictional/image --imu-topic /fictional/imu --duration-ms 50 \
+    --camera-gap-ms 10 --imu-gap-ms 20
+```
+
+The generated SQLite fixture contains five records per stream. It includes exact-threshold intervals, receive-time ties, repeated headers, and regressions followed by advancing stamps.
+
+Verified on Linux x86-64 with Python 3.12.16 and Jazzy rosbag2 0.26.11. The CLI reported:
+
+| Stream | Receive gaps above threshold | Adjacent duplicate headers | Header regressions |
+| --- | ---: | ---: | ---: |
+| Camera (10 ms threshold) | 1 | 1 | 1 |
+| IMU (20 ms threshold) | 1 | 0 | 1 |
+
+The fixture matched four of five camera records with or without diagnostics. The default JSON matched the previous implementation byte for byte on this fixture.
+
 ## Recorded case study
 
 See the [Málaga 2009 PARKING-0L case study](malaga-parking-0l-case-study.md) for the original source, local MCAP preparation, and a measured wait-budget comparison.

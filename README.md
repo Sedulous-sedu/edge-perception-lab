@@ -61,6 +61,8 @@ python3 timestamp_alignment.py --wait-ms 5
 
 The default run pairs 4 of 6 camera samples with 1 ms p95 absolute skew. A 5 ms wait pairs 3 of 6. See the [alignment policy and reproducible JSON report](docs/timestamp-alignment.md). For recorded timestamps, see [offline DAVIS import](docs/timestamp-alignment.md#recorded-timestamps-from-uzh-rpg-davis). Use the [ROS 2 Jazzy bridge](docs/rosbag-alignment.md) for local rosbag2 recordings.
 
+The recorded [Málaga PARKING-0L case study](docs/malaga-parking-0l-case-study.md) found 11 of 37 matches at a 0 ms wait and 23 of 37 at 4 ms in one five-second MCAP slice. The sweep measures offline pairing on recorded timestamps.
+
 ---
 
 ## ONNX Runtime CPU Benchmark

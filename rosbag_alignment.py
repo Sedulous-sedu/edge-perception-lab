@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
@@ -10,6 +11,42 @@ from timestamp_alignment import Event, NS_PER_MS, align
 NS_PER_SECOND = 1_000_000_000
 CAMERA_TYPES = ("sensor_msgs/msg/Image", "sensor_msgs/msg/CompressedImage")
 IMU_TYPES = ("sensor_msgs/msg/Imu",)
+
+
+@dataclass
+class StreamHealth:
+    gap_threshold_ms: int | None
+    previous: Event | None = None
+    records: int = 0
+    receive_gaps: int = 0
+    duplicate_headers: int = 0
+    header_regressions: int = 0
+
+    def observe(self, event):
+        self.records += 1
+        if self.previous is not None:
+            delta_ns = event.arrival_ns - self.previous.arrival_ns
+            if self.gap_threshold_ms is not None and delta_ns > self.gap_threshold_ms * NS_PER_MS:
+                self.receive_gaps += 1
+            self.duplicate_headers += event.stamp_ns == self.previous.stamp_ns
+            self.header_regressions += event.stamp_ns < self.previous.stamp_ns
+        self.previous = event
+
+    def report(self):
+        return {
+            "records": self.records,
+            "receive_gap_threshold_ms": self.gap_threshold_ms,
+            "receive_gaps_above_threshold": self.receive_gaps if self.gap_threshold_ms is not None else None,
+            "adjacent_duplicate_headers": self.duplicate_headers,
+            "header_regressions": self.header_regressions,
+        }
+
+
+def observe_stream_health(events, health):
+    """Observe each in-window event once and preserve bag order for the matcher."""
+    for event in events:
+        health[event.stream].observe(event)
+        yield event
 
 
 def header_ns(seconds, nanoseconds):
@@ -108,6 +145,8 @@ def main():
     parser.add_argument("--tolerance-ms", type=int, default=3, help="maximum absolute header skew")
     parser.add_argument("--wait-ms", type=int, default=12, help="wait budget on the record timeline")
     parser.add_argument("--capacity", type=int, default=16, help="maximum pending records per stream")
+    parser.add_argument("--camera-gap-ms", type=int, help="flag camera receive gaps above this threshold")
+    parser.add_argument("--imu-gap-ms", type=int, help="flag IMU receive gaps above this threshold")
     args = parser.parse_args()
     if not args.camera_topic.strip() or not args.imu_topic.strip() or args.camera_topic == args.imu_topic:
         parser.error("specify two distinct, nonempty topic names")
@@ -115,13 +154,21 @@ def main():
         parser.error("start must be nonnegative and duration must be positive")
     if min(args.tolerance_ms, args.wait_ms) < 0 or args.capacity < 1:
         parser.error("tolerance and wait must be nonnegative, capacity must be positive")
+    thresholds = {"camera": args.camera_gap_ms, "imu": args.imu_gap_ms}
+    if any(value is not None and value < 0 for value in thresholds.values()):
+        parser.error("gap thresholds must be nonnegative")
+    health = (
+        {stream: StreamHealth(value) for stream, value in thresholds.items()}
+        if any(value is not None for value in thresholds.values()) else None
+    )
     try:
         with closing(bag_events(
             args.bag, args.camera_topic, args.imu_topic,
             args.start_ms * NS_PER_MS, args.duration_ms * NS_PER_MS,
         )) as events:
+            alignment_events = events if health is None else observe_stream_health(events, health)
             report = align(
-                events, imu_offset_ns=args.imu_offset_ms * NS_PER_MS,
+                alignment_events, imu_offset_ns=args.imu_offset_ms * NS_PER_MS,
                 tolerance_ns=args.tolerance_ms * NS_PER_MS, wait_ns=args.wait_ms * NS_PER_MS,
                 capacity=args.capacity,
             )
@@ -135,12 +182,15 @@ def main():
         parser.exit(1, f"rosbag alignment: no records in the selected window for {', '.join(empty)}; "
                        "check the topics or change --start-ms and --duration-ms\n")
     settings = vars(args).copy()
-    del settings["bag"]
+    for key in ("bag", "camera_gap_ms", "imu_gap_ms"):
+        del settings[key]
     settings.update(
         source="rosbag2", capture_clock="message_header_stamp",
         arrival_clock="bag_receive_timestamp", window_origin="first_selected_record",
     )
     report["camera_match_rate"] = report["matched_pairs"] / report["camera_samples"]
+    if health is not None:
+        report["stream_health"] = {stream: counter.report() for stream, counter in health.items()}
     print(json.dumps({"alignment_schema": 1, "settings": settings, **report}, indent=2))
 
 

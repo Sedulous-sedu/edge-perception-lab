@@ -7,7 +7,7 @@ CAMERA_TOPIC = "/fictional/image"
 IMU_TOPIC = "/fictional/imu"
 
 
-def write_bag(directory, storage_id, compressed=False):
+def write_bag(directory, storage_id, compressed=False, health_pattern=False):
     from rclpy.serialization import serialize_message
     from rosbag2_py import ConverterOptions, SequentialWriter, StorageOptions, TopicMetadata
     from sensor_msgs.msg import CompressedImage, Image, Imu
@@ -31,7 +31,7 @@ def write_bag(directory, storage_id, compressed=False):
         capture_origin = 42_999_999_999
         writer.write("/fictional/status", serialize_message(String(data="fixture")),
                      record_origin - 100_000_000)
-        for topic, record_ms, capture_ms in [
+        records = [
             (CAMERA_TOPIC, 0, 0),
             (IMU_TOPIC, 8, 2),
             (CAMERA_TOPIC, 20, 20),  # No neighboring IMU sample.
@@ -39,7 +39,21 @@ def write_bag(directory, storage_id, compressed=False):
             (IMU_TOPIC, 44, 39),
             (CAMERA_TOPIC, 60, 60),  # At the exclusive end of the demo window.
             (IMU_TOPIC, 62, 61),
-        ]:
+        ]
+        if health_pattern:
+            records = [
+                (CAMERA_TOPIC, 0, 0),
+                (IMU_TOPIC, 2, 1),
+                (CAMERA_TOPIC, 10, 10),
+                (CAMERA_TOPIC, 10, 10),  # Equal record and header times.
+                (IMU_TOPIC, 12, 11),
+                (IMU_TOPIC, 12, 9),  # Header regresses at the same receive time.
+                (IMU_TOPIC, 22, 22),
+                (CAMERA_TOPIC, 31, 9),  # Receive gap and a separate header regression.
+                (CAMERA_TOPIC, 41, 41),
+                (IMU_TOPIC, 43, 43),
+            ]
+        for topic, record_ms, capture_ms in records:
             message = camera_class() if topic == CAMERA_TOPIC else Imu()
             message.header.stamp.sec, message.header.stamp.nanosec = divmod(
                 capture_origin + capture_ms * 1_000_000, 1_000_000_000,
@@ -54,11 +68,12 @@ def main():
     parser.add_argument("bag", type=Path, help="new directory for the generated bag")
     parser.add_argument("--storage", choices=["sqlite3", "mcap"], default="sqlite3")
     parser.add_argument("--compressed-camera", action="store_true")
+    parser.add_argument("--health-pattern", action="store_true", help="include timestamp anomalies")
     args = parser.parse_args()
     if args.bag.exists():
         parser.error("choose a new directory")
     try:
-        write_bag(args.bag, args.storage, args.compressed_camera)
+        write_bag(args.bag, args.storage, args.compressed_camera, args.health_pattern)
     except ImportError as error:
         parser.exit(1, f"source ROS 2 Jazzy before generating the fixture: {error}\n")
 
