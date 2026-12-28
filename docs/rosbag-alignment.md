@@ -57,6 +57,49 @@ Verified on Linux x86-64 with Python 3.12.16 and Jazzy rosbag2 0.26.11. The CLI 
 
 The fixture matched four of five camera records with or without diagnostics. The default JSON matched the previous implementation byte for byte on this fixture.
 
+## Offline dataset QA preflight
+
+Add one or more `--health-budget STREAM METRIC MAX` options to check a recording before using it in an offline dataset pipeline. Each limit applies only to its named stream (`camera` or `imu`) and metric (`receive-gaps`, `duplicate-headers`, or `header-regressions`). The maximum count is an inclusive nonnegative integer. A `receive-gaps` budget requires that stream's `--camera-gap-ms` or `--imu-gap-ms` threshold. Header-only budgets work without receive-gap thresholds.
+
+A budget enables stream diagnostics automatically. The JSON adds `health_gate.passed` and a `health_gate.checks` list with each requested stream, metric, observed count, limit, and result. Matching and the rest of the alignment report stay the same. When no budget is supplied, the report and exit behavior stay the same.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Analysis completed and every configured budget passed |
+| `1` | ROS environment or recording error, including an empty selected stream |
+| `2` | Invalid CLI arguments or budget settings |
+| `3` | Analysis completed and at least one budget was exceeded. The full JSON is still written to stdout. |
+
+The generated fixture above has one camera receive gap above 10 ms and one IMU header regression. These commands accept one regression in the first run and reject it in the second:
+
+```sh
+for max_regressions in 1 0; do
+    status=0
+    edge-perception-rosbag "$demo_dir/stream-health" \
+        --camera-topic /fictional/image --imu-topic /fictional/imu --duration-ms 50 \
+        --camera-gap-ms 10 --health-budget camera receive-gaps 1 \
+        --health-budget imu header-regressions "$max_regressions" \
+        > "$demo_dir/report-$max_regressions.json" || status=$?
+    printf 'IMU regression limit %s returned exit %s\n' "$max_regressions" "$status"
+done
+```
+
+The first run exits `0` and the second exits `3`. The second report contains:
+
+```json
+{
+  "health_gate": {
+    "passed": false,
+    "checks": [
+      {"stream": "camera", "metric": "receive-gaps", "observed": 1, "limit": 1, "passed": true},
+      {"stream": "imu", "metric": "header-regressions", "observed": 1, "limit": 0, "passed": false}
+    ]
+  }
+}
+```
+
+Both runs match four of the five camera records. These fictional timestamps demonstrate CLI behavior. The gate is for offline dataset QA. Its counters cannot establish lost or frozen frames, and the gate is unsuitable for live safety or motor-control decisions.
+
 ## Recorded case study
 
 See the [Málaga 2009 PARKING-0L case study](malaga-parking-0l-case-study.md) for the original source, local MCAP preparation, and a measured wait-budget comparison.

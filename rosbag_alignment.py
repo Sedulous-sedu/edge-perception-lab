@@ -11,6 +11,12 @@ from timestamp_alignment import Event, NS_PER_MS, align
 NS_PER_SECOND = 1_000_000_000
 CAMERA_TYPES = ("sensor_msgs/msg/Image", "sensor_msgs/msg/CompressedImage")
 IMU_TYPES = ("sensor_msgs/msg/Imu",)
+HEALTH_GATE_FAILED = 3
+HEALTH_BUDGET_FIELDS = {
+    "receive-gaps": "receive_gaps_above_threshold",
+    "duplicate-headers": "adjacent_duplicate_headers",
+    "header-regressions": "header_regressions",
+}
 
 
 @dataclass
@@ -47,6 +53,42 @@ def observe_stream_health(events, health):
     for event in events:
         health[event.stream].observe(event)
         yield event
+
+
+def parse_health_budgets(entries, thresholds):
+    budgets = {}
+    for stream, metric, raw_limit in entries:
+        if stream not in thresholds:
+            raise ValueError("health budget stream must be camera or imu")
+        if metric not in HEALTH_BUDGET_FIELDS:
+            raise ValueError(f"health budget metric must be one of: {', '.join(HEALTH_BUDGET_FIELDS)}")
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            raise ValueError("health budget count must be a nonnegative integer") from None
+        if limit < 0:
+            raise ValueError("health budget count must be a nonnegative integer")
+        key = (stream, metric)
+        if key in budgets:
+            raise ValueError(f"duplicate health budget for {stream} {metric}")
+        if metric == "receive-gaps" and thresholds[stream] is None:
+            raise ValueError(f"{stream} receive-gaps budget requires --{stream}-gap-ms")
+        budgets[key] = limit
+    return budgets
+
+
+def evaluate_health_budgets(budgets, health_report):
+    checks = []
+    for (stream, metric), limit in budgets.items():
+        observed = health_report[stream][HEALTH_BUDGET_FIELDS[metric]]
+        checks.append({
+            "stream": stream,
+            "metric": metric,
+            "observed": observed,
+            "limit": limit,
+            "passed": observed <= limit,
+        })
+    return {"passed": all(check["passed"] for check in checks), "checks": checks}
 
 
 def header_ns(seconds, nanoseconds):
@@ -147,6 +189,12 @@ def main():
     parser.add_argument("--capacity", type=int, default=16, help="maximum pending records per stream")
     parser.add_argument("--camera-gap-ms", type=int, help="flag camera receive gaps above this threshold")
     parser.add_argument("--imu-gap-ms", type=int, help="flag IMU receive gaps above this threshold")
+    parser.add_argument(
+        "--health-budget", action="append", nargs=3, metavar=("STREAM", "METRIC", "MAX"),
+        default=[],
+        help="repeatable limit for camera or imu. Metrics are receive-gaps, "
+             "duplicate-headers, and header-regressions.",
+    )
     args = parser.parse_args()
     if not args.camera_topic.strip() or not args.imu_topic.strip() or args.camera_topic == args.imu_topic:
         parser.error("specify two distinct, nonempty topic names")
@@ -157,9 +205,13 @@ def main():
     thresholds = {"camera": args.camera_gap_ms, "imu": args.imu_gap_ms}
     if any(value is not None and value < 0 for value in thresholds.values()):
         parser.error("gap thresholds must be nonnegative")
+    try:
+        budgets = parse_health_budgets(args.health_budget, thresholds)
+    except ValueError as error:
+        parser.error(str(error))
     health = (
         {stream: StreamHealth(value) for stream, value in thresholds.items()}
-        if any(value is not None for value in thresholds.values()) else None
+        if budgets or any(value is not None for value in thresholds.values()) else None
     )
     try:
         with closing(bag_events(
@@ -182,7 +234,7 @@ def main():
         parser.exit(1, f"rosbag alignment: no records in the selected window for {', '.join(empty)}; "
                        "check the topics or change --start-ms and --duration-ms\n")
     settings = vars(args).copy()
-    for key in ("bag", "camera_gap_ms", "imu_gap_ms"):
+    for key in ("bag", "camera_gap_ms", "imu_gap_ms", "health_budget"):
         del settings[key]
     settings.update(
         source="rosbag2", capture_clock="message_header_stamp",
@@ -191,7 +243,11 @@ def main():
     report["camera_match_rate"] = report["matched_pairs"] / report["camera_samples"]
     if health is not None:
         report["stream_health"] = {stream: counter.report() for stream, counter in health.items()}
+    if budgets:
+        report["health_gate"] = evaluate_health_budgets(budgets, report["stream_health"])
     print(json.dumps({"alignment_schema": 1, "settings": settings, **report}, indent=2))
+    if budgets and not report["health_gate"]["passed"]:
+        parser.exit(HEALTH_GATE_FAILED)
 
 
 if __name__ == "__main__":

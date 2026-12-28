@@ -9,7 +9,10 @@ import sys
 import tempfile
 import unittest
 
-from rosbag_alignment import StreamHealth, header_ns, observe_stream_health, validate_topic, window_events
+from rosbag_alignment import (
+    StreamHealth, evaluate_health_budgets, header_ns, observe_stream_health,
+    parse_health_budgets, validate_topic, window_events,
+)
 from timestamp_alignment import Event
 
 
@@ -120,6 +123,49 @@ class StreamHealthTests(unittest.TestCase):
         self.assertIn("gap thresholds must be nonnegative", result.stderr)
 
 
+class HealthBudgetTests(unittest.TestCase):
+    def test_exact_budget_and_exceeded_budget_report_all_checks(self):
+        budgets = parse_health_budgets([
+            ("camera", "receive-gaps", "1"),
+            ("imu", "header-regressions", "0"),
+        ], {"camera": 10, "imu": None})
+        report = evaluate_health_budgets(budgets, {
+            "camera": {"receive_gaps_above_threshold": 1},
+            "imu": {"header_regressions": 1},
+        })
+        self.assertEqual(report, {
+            "passed": False,
+            "checks": [
+                {"stream": "camera", "metric": "receive-gaps",
+                 "observed": 1, "limit": 1, "passed": True},
+                {"stream": "imu", "metric": "header-regressions",
+                 "observed": 1, "limit": 0, "passed": False},
+            ],
+        })
+
+    def test_cli_rejects_invalid_settings_before_opening_bag(self):
+        command = [
+            sys.executable, "rosbag_alignment.py", "unused",
+            "--camera-topic", "/camera", "--imu-topic", "/imu",
+        ]
+        for settings, message in [
+            (["--health-budget", "camera", "receive-gaps", "0", "--imu-gap-ms", "10"],
+             "camera receive-gaps budget requires --camera-gap-ms"),
+            (["--health-budget", "other", "receive-gaps", "0"], "stream must be camera or imu"),
+            (["--health-budget", "imu", "other", "0"], "metric must be one of"),
+            (["--health-budget", "imu", "duplicate-headers", "-1"], "nonnegative integer"),
+            (["--health-budget", "imu", "duplicate-headers", "1.5"], "nonnegative integer"),
+            (["--health-budget", "imu", "duplicate-headers"], "expected 3 arguments"),
+            (["--health-budget", "imu", "duplicate-headers", "0",
+              "--health-budget", "imu", "duplicate-headers", "1"], "duplicate health budget"),
+        ]:
+            with self.subTest(settings=settings):
+                result = subprocess.run(command + settings, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+
 @unittest.skipUnless(
     all(importlib.util.find_spec(name) for name in ("rosbag2_py", "rclpy", "sensor_msgs")),
     "ROS 2 Jazzy Python packages are optional",
@@ -208,3 +254,59 @@ class JazzyIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(empty.returncode, 1)
             self.assertIn("no records in the selected window for /fictional/imu", empty.stderr)
+
+    def test_installed_cli_health_budgets_pass_and_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bag = str(Path(directory, "gate"))
+            subprocess.run([
+                sys.executable, "examples/write_rosbag_fixture.py", bag, "--health-pattern",
+            ], check=True, capture_output=True, text=True)
+            cli = shutil.which("edge-perception-rosbag")
+            command = [cli] if cli else [sys.executable, "rosbag_alignment.py"]
+            command += [
+                bag, "--camera-topic", "/fictional/image", "--imu-topic", "/fictional/imu",
+                "--duration-ms", "50",
+            ]
+
+            def run(*args):
+                result = subprocess.run(command + list(args), capture_output=True, text=True)
+                self.assertTrue(result.stdout, result.stderr)
+                return result.returncode, json.loads(result.stdout)
+
+            status, alignment = run()
+            self.assertEqual(status, 0)
+            self.assertNotIn("stream_health", alignment)
+            self.assertNotIn("health_gate", alignment)
+            self.assertEqual(alignment["alignment_schema"], 1)
+            self.assertEqual(alignment["matched_pairs"], 4)
+
+            limits = ["--camera-gap-ms", "10", "--health-budget", "camera", "receive-gaps", "1",
+                      "--health-budget", "imu", "header-regressions"]
+            for max_regressions, expected in [("1", 0), ("0", 3)]:
+                with self.subTest(max_regressions=max_regressions):
+                    status, report = run(*limits, max_regressions)
+                    self.assertEqual(status, expected)
+                    self.assertEqual(report.pop("health_gate"), {
+                        "passed": expected == 0,
+                        "checks": [
+                            {"stream": "camera", "metric": "receive-gaps",
+                             "observed": 1, "limit": 1, "passed": True},
+                            {"stream": "imu", "metric": "header-regressions",
+                             "observed": 1, "limit": int(max_regressions), "passed": expected == 0},
+                        ],
+                    })
+                    health = report.pop("stream_health")
+                    self.assertIsNone(health["imu"]["receive_gaps_above_threshold"])
+                    self.assertEqual(report, alignment)
+
+            status, report = run("--health-budget", "camera", "duplicate-headers", "0")
+            self.assertEqual(status, 3)
+            self.assertIsNone(report["stream_health"]["camera"]["receive_gaps_above_threshold"])
+            self.assertEqual(report["health_gate"]["checks"][0]["observed"], 1)
+            missing_stream = subprocess.run(
+                command + ["--duration-ms", "2", "--health-budget", "camera", "duplicate-headers", "0"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(missing_stream.returncode, 1)
+            self.assertIn("no records in the selected window for /fictional/imu", missing_stream.stderr)
+            self.assertEqual(missing_stream.stdout, "")
