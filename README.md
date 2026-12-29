@@ -65,6 +65,12 @@ The recorded [Málaga PARKING-0L case study](docs/malaga-parking-0l-case-study.m
 
 ---
 
+## Batch rosbag QA
+
+Run `edge-perception-rosbag-batch sessions.json > qa.json` from a ROS 2 Jazzy environment. The report keeps each session's status and full analysis, including failed budgets. See the [manifest and generated-session demo](docs/rosbag-batch.md).
+
+---
+
 ## ONNX Runtime CPU Benchmark
 
 An optional `onnx` extra compares locally generated FP32 and static INT8 convolution models on the CPU. The [benchmark guide](docs/onnx-cpu-benchmark.md) includes the command, measured latency and output error, and graph verification.

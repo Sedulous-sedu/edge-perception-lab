@@ -18,6 +18,7 @@ edge-perception-replay = "replay:main"
 edge-perception-align = "timestamp_alignment:main"
 edge-perception-onnx = "onnx_benchmark:main"
 edge-perception-rosbag = "rosbag_alignment:main"
+edge-perception-rosbag-batch = "rosbag_batch:main"
 
 [tool.setuptools]
-py-modules = ["replay", "timestamp_alignment", "onnx_benchmark", "rosbag_alignment"]
+py-modules = ["replay", "timestamp_alignment", "onnx_benchmark", "rosbag_alignment", "rosbag_batch"]

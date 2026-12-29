@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "sessions": [
+    {
+      "id": "nominal",
+      "bag": "recordings/nominal",
+      "camera_topic": "/fictional/image",
+      "imu_topic": "/fictional/imu",
+      "start_ms": 0,
+      "duration_ms": 60,
+      "camera_gap_ms": 20,
+      "budgets": [
+        {
+          "stream": "camera",
+          "metric": "receive-gaps",
+          "max": 0
+        },
+        {
+          "stream": "camera",
+          "metric": "duplicate-headers",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "missing",
+      "bag": "recordings/missing",
+      "camera_topic": "/fictional/image",
+      "imu_topic": "/fictional/imu",
+      "start_ms": 0,
+      "duration_ms": 60,
+      "camera_gap_ms": 20,
+      "budgets": [
+        {
+          "stream": "camera",
+          "metric": "receive-gaps",
+          "max": 0
+        },
+        {
+          "stream": "camera",
+          "metric": "duplicate-headers",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "anomalies",
+      "bag": "recordings/anomalies",
+      "camera_topic": "/fictional/image",
+      "imu_topic": "/fictional/imu",
+      "start_ms": 0,
+      "duration_ms": 50,
+      "camera_gap_ms": 20,
+      "budgets": [
+        {
+          "stream": "camera",
+          "metric": "receive-gaps",
+          "max": 0
+        },
+        {
+          "stream": "camera",
+          "metric": "duplicate-headers",
+          "max": 0
+        }
+      ]
+    }
+  ]
+}
