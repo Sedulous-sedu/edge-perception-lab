@@ -52,3 +52,60 @@ On ROS 2 Jazzy with rosbag2 0.26.11 and Python 3.12.16 on Linux x86-64, the inst
 | `anomalies` | `budget-fail` | 4 matched pairs. One receive gap above 20 ms and one duplicate header each exceeded a zero limit. |
 
 The two generated bags contain fictional timestamps, and the missing entry is intentional. The command checks offline dataset quality. These measurements do not establish live latency, synchronization, or whether frames were lost or frozen.
+
+## Compare saved batch reports
+
+Run this command with two saved batch schema 1 reports. Comparison uses Python's standard library and runs without ROS.
+
+```sh
+edge-perception-rosbag-compare baseline.json current.json > comparison.json
+```
+
+The command writes comparison schema 1 JSON to stdout and a one-line summary to stderr. Sessions are sorted by ID, and checks by stream and metric. Report paths, topic values and analyzer error messages are omitted from the comparison output. A report needs unique, valid session IDs, a consistent summary, and consistent counts, limits and outcomes for the completed sessions. An unreadable or malformed report produces named input errors in JSON.
+
+A comparable session must use the same topics, window, clock definitions, matching settings, budget keys and limits, and the same receive-gap threshold for each budgeted gap metric. An added or removed budget also makes the session incompatible. Unbudgeted thresholds and report pointers do not affect comparison.
+
+| Change | Meaning |
+| --- | --- |
+| `regression` | A previously passing check exceeds its unchanged limit. This takes priority if another check improves. |
+| `improvement` | A previously failing check now meets its limit, with no new failures. |
+| `stable` | No check crossed a limit. Counts can still change, and a session can still be over budget. |
+| `incompatible`, `missing`, `new`, `analysis-error` | Review required. Settings or coverage differ, or at least one side of a shared session was not analyzed. |
+
+Comparable checks include the baseline count, current count, signed delta and unchanged limit. Each row includes both input statuses, where available. An unpaired session keeps its `new` or `missing` label even if its available status was an analysis error.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | No new budget failure and no review required |
+| `1` | At least one regression and no review required |
+| `2` | Invalid input report |
+| `3` | At least one session requires review, even if another regressed |
+
+### Reproduce a regression with generated bags
+
+From the repository root in Jazzy, install as above and generate two bags. Both batch manifests use the same session ID, window and budgets.
+
+```sh
+demo_dir=$(mktemp -d)
+python3 examples/write_rosbag_fixture.py "$demo_dir/nominal"
+python3 examples/write_rosbag_fixture.py "$demo_dir/anomalies" --health-pattern
+python3 - "$demo_dir" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+folder = Path(sys.argv[1])
+entry = json.loads(Path("examples/rosbag_batch_manifest.json").read_text())["sessions"][0]
+for name, bag in [("baseline", "nominal"), ("current", "anomalies")]:
+    session = dict(entry, id="survey-01", bag=bag, duration_ms=50)
+    (folder / f"{name}-manifest.json").write_text(
+        json.dumps({"version": 1, "sessions": [session]}), encoding="utf-8"
+    )
+PY
+edge-perception-rosbag-batch "$demo_dir/baseline-manifest.json" > "$demo_dir/baseline.json"
+edge-perception-rosbag-batch "$demo_dir/current-manifest.json" > "$demo_dir/current.json" || test "$?" -eq 1
+edge-perception-rosbag-compare "$demo_dir/baseline.json" "$demo_dir/current.json" \
+    > "$demo_dir/comparison.json" || test "$?" -eq 1
+```
+
+The fictional baseline has zero budgeted gaps and duplicates. The current bag has one of each against limits of zero, producing one regressed session. These offline checks describe timestamp counts. They cannot establish lost frames or physical clock synchronization.
