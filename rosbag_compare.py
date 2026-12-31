@@ -109,6 +109,10 @@ def read_report(path):
         text = path.read_text(encoding="utf-8")
     except (OSError, ValueError):
         raise ValueError("could not read report as UTF-8") from None
+    return parse_report(text)
+
+
+def parse_report(text):
     try:
         payload = json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_json_constant)
     except json.JSONDecodeError as error:

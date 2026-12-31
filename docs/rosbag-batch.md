@@ -109,3 +109,35 @@ edge-perception-rosbag-compare "$demo_dir/baseline.json" "$demo_dir/current.json
 ```
 
 The fictional baseline has zero budgeted gaps and duplicates. The current bag has one of each against limits of zero, producing one regressed session. These offline checks describe timestamp counts. They cannot establish lost frames or physical clock synchronization.
+
+## Record and verify a comparison bundle
+
+The bundle command uses the standard library and runs without ROS. After the generated-bag example above, record both reports and the comparison policy in a manifest:
+
+```sh
+edge-perception-rosbag-bundle create "$demo_dir/bundle.json" baseline.json current.json
+edge-perception-rosbag-bundle verify "$demo_dir/bundle.json"
+```
+
+The second command reads the same report bytes, checks both SHA-256 hashes, validates both reports, reruns the comparison and checks the result digest. The manifest pins batch schema 1, comparison schema 1, the session ID join key and the budget-crossing and review policy. The original window, topics and budget values remain in the hashed reports. The result digest covers compact, key-sorted JSON with ASCII escapes. The report digests cover exact bytes, including whitespace.
+
+Keep the manifest and its two reports together when moving the bundle. The report paths are relative to the manifest's directory and use forward slashes. Absolute paths, parent traversal, and symlinks escaping the directory are rejected. The manifest includes no report contents or timestamps, and creation never overwrites an existing manifest.
+
+To demonstrate tampering on copies:
+
+```sh
+mkdir "$demo_dir/changed"
+cp "$demo_dir/bundle.json" "$demo_dir/baseline.json" "$demo_dir/current.json" "$demo_dir/changed/"
+printf '\n' >> "$demo_dir/changed/current.json"
+edge-perception-rosbag-bundle verify "$demo_dir/changed/bundle.json" || test "$?" -eq 1
+```
+
+The original verification exits `0` and reports one regressed session from the generated bags. Verification exit `0` means the comparison was reproduced, even when its QA result contains regressions. The modified copy exits `1` with a current-report hash mismatch.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Manifest created or verified |
+| `1` | File access or integrity failure, or manifest already exists |
+| `2` | Invalid arguments, paths, schema, settings or reports |
+
+An unchanged, trusted manifest lets a reviewer check file integrity and reproduce the comparison. Hashes cannot authenticate the author or detect replacement of the reports and manifest together. Choose neutral paths and review any reports before sharing. This demo uses generated reports and publishes no recordings.

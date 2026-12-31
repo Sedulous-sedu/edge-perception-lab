@@ -67,7 +67,7 @@ The recorded [Málaga PARKING-0L case study](docs/malaga-parking-0l-case-study.m
 
 ## Batch rosbag QA
 
-Run `edge-perception-rosbag-batch sessions.json > qa.json` from a ROS 2 Jazzy environment. The report keeps each session's status and full analysis, including failed budgets. See the [manifest and generated-session demo](docs/rosbag-batch.md). Use `edge-perception-rosbag-compare baseline.json current.json` to [check saved reports for regressions](docs/rosbag-batch.md#compare-saved-batch-reports).
+Run `edge-perception-rosbag-batch sessions.json > qa.json` from a ROS 2 Jazzy environment. The report keeps each session's status and full analysis, including failed budgets. See the [manifest and generated-session demo](docs/rosbag-batch.md). Use `edge-perception-rosbag-compare baseline.json current.json` to [check saved reports for regressions](docs/rosbag-batch.md#compare-saved-batch-reports). Use the [integrity bundle](docs/rosbag-batch.md#record-and-verify-a-comparison-bundle) to verify the comparison later.
 
 ---
 
