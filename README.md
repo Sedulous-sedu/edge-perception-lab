@@ -65,6 +65,12 @@ The recorded [Málaga PARKING-0L case study](docs/malaga-parking-0l-case-study.m
 
 ---
 
+## Clock Calibration with Paired Anchors
+
+Estimate an offline source-to-reference clock map from known anchor pairs with `edge-perception-clock-calibrate`. The [generated experiment](docs/clock-calibration.md) keeps holdout anchors separate and reports the error against a stated tolerance.
+
+---
+
 ## Batch rosbag QA
 
 Run `edge-perception-rosbag-batch sessions.json > qa.json` from a ROS 2 Jazzy environment. The report keeps each session's status and full analysis, including failed budgets. See the [manifest and generated-session demo](docs/rosbag-batch.md). Use `edge-perception-rosbag-compare baseline.json current.json` to [check saved reports for regressions](docs/rosbag-batch.md#compare-saved-batch-reports). Use the [integrity bundle](docs/rosbag-batch.md#record-and-verify-a-comparison-bundle) to verify the comparison later.

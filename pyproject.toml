@@ -21,6 +21,7 @@ edge-perception-rosbag = "rosbag_alignment:main"
 edge-perception-rosbag-batch = "rosbag_batch:main"
 edge-perception-rosbag-compare = "rosbag_compare:main"
 edge-perception-rosbag-bundle = "rosbag_bundle:main"
+edge-perception-clock-calibrate = "clock_calibration:main"
 
 [tool.setuptools]
-py-modules = ["replay", "timestamp_alignment", "onnx_benchmark", "rosbag_alignment", "rosbag_batch", "rosbag_compare", "rosbag_bundle"]
+py-modules = ["replay", "timestamp_alignment", "onnx_benchmark", "rosbag_alignment", "rosbag_batch", "rosbag_compare", "rosbag_bundle", "clock_calibration"]
